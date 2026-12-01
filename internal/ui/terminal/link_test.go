@@ -158,6 +158,7 @@ func TestOpenerCommandRevealsFiles(t *testing.T) {
 		{"windows", "file:///C:/My%20Docs/notes.md", []string{"explorer", "/select,", `C:\My Docs\notes.md`}},
 		{"darwin", "https://example.com/a", []string{"open", "https://example.com/a"}},
 		{"linux", "https://example.com/a", []string{"xdg-open", "https://example.com/a"}},
+		{"android", "https://example.com/a", []string{"termux-open-url", "https://example.com/a"}},
 		{"windows", "https://example.com/a", []string{"rundll32", "url.dll,FileProtocolHandler", "https://example.com/a"}},
 	}
 	refused := []run{

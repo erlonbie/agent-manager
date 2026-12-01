@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/YoanWai/agent-manager/internal/termseq"
+	"github.com/YoanWai/agent-manager/internal/termux"
 	"github.com/YoanWai/agent-manager/internal/wsl"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -48,8 +50,9 @@ var (
 	}
 	// wslProbe reports whether we are running under WSL (Windows clipboard
 	// bridge needed when Linux tools cannot see the host clipboard).
-	wslProbe = wsl.Detect
-	getenv   = os.Getenv
+	wslProbe    = wsl.Detect
+	termuxProbe = termux.Detect
+	getenv      = os.Getenv
 	// emitSeq writes a control sequence to the terminal drawing the app.
 	emitSeq = termseq.Emit
 	remote  = termseq.Remote
@@ -123,6 +126,8 @@ func SaveImage() (string, error) {
 		return saveDarwinImage()
 	case "linux":
 		return saveLinuxImage()
+	case "android":
+		return saveAndroidImage()
 	case "windows":
 		return saveWindowsImage()
 	default:
@@ -235,6 +240,33 @@ func saveLinuxImage() (string, error) {
 			return "", err
 		}
 		return "", ErrNoImage
+	}
+	if !triedTool {
+		return "", errors.New("install wl-clipboard or xclip to paste images")
+	}
+	return "", ErrNoImage
+}
+
+// saveAndroidImage supports clipboard image paste when a display server
+// (such as Termux:X11) is reachable via wl-paste or xclip.
+func saveAndroidImage() (string, error) {
+	if !hasDisplay() {
+		return "", errors.New("clipboard image paste on Android requires a display server with wl-clipboard or xclip")
+	}
+	var triedTool bool
+	if _, err := lookPath("wl-paste"); err == nil {
+		triedTool = true
+		path, err := writePasteFromCmd("png", "wl-paste", "--type", "image/png")
+		if err == nil {
+			return path, nil
+		}
+	}
+	if _, err := lookPath("xclip"); err == nil {
+		triedTool = true
+		path, err := writePasteFromCmd("png", "xclip", "-selection", "clipboard", "-t", "image/png", "-o")
+		if err == nil {
+			return path, nil
+		}
 	}
 	if !triedTool {
 		return "", errors.New("install wl-clipboard or xclip to paste images")
@@ -367,7 +399,8 @@ var linkCount atomic.Uint64
 
 // LinkPaste gives a pasted image a second name beside the first, so each
 // holder can delete its own name without taking the image from the other.
-// It is one link call, cheap enough for the UI thread.
+// It prefers a hard link, falling back to a copy where SELinux or the
+// filesystem refuses link(2) (such as Android).
 func LinkPaste(path string) (string, error) {
 	dir, ext := filepath.Dir(path), filepath.Ext(path)
 	for {
@@ -376,11 +409,39 @@ func LinkPaste(path string) (string, error) {
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
+		if errors.Is(err, fs.ErrPermission) {
+			err = copyPasteExclusive(path, name)
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+		}
 		if err != nil {
 			return "", err
 		}
 		return name, nil
 	}
+}
+
+func copyPasteExclusive(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dst)
+		return err
+	}
+	return nil
 }
 
 // WriteText puts plain text on the OS clipboard. Used by the focused
@@ -447,9 +508,25 @@ func copyCommand() (string, []string, bool) {
 		return "pbcopy", nil, true
 	case "windows":
 		return "clip", nil, true
+	case "android":
+		if _, err := lookPath("termux-clipboard-set"); err == nil {
+			return "termux-clipboard-set", nil, true
+		}
+		if !hasDisplay() {
+			return "", nil, false
+		}
+		if _, err := lookPath("wl-copy"); err == nil {
+			return "wl-copy", nil, true
+		}
+		return xCopyCommand()
 	default:
 		if wslProbe() {
 			return "clip.exe", nil, true
+		}
+		if termuxProbe() {
+			if _, err := lookPath("termux-clipboard-set"); err == nil {
+				return "termux-clipboard-set", nil, true
+			}
 		}
 		// wl-copy, xclip and xsel all talk to a display server, so on a
 		// headless box an installed one is still a writer that fails at
