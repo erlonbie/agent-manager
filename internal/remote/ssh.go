@@ -74,7 +74,7 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 func ControlDir(profileDir string) string {
 	sum := sha256.Sum256([]byte(profileDir))
 	root := os.TempDir()
-	if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
+	if writableDir("/tmp") {
 		root = "/tmp"
 	}
 	return filepath.Join(root, "am-ssh-"+hex.EncodeToString(sum[:])[:8])

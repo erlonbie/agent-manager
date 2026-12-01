@@ -4,6 +4,7 @@ package atomicfile
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,9 +18,45 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 
 // CreateFile is WriteFile for a path that must not exist yet. It links the
 // synced temporary file into place, so a file that appeared since the
-// caller checked is kept and the error matches fs.ErrExist.
+// caller checked is kept and the error matches fs.ErrExist. Where SELinux
+// or the filesystem refuses link(2) (such as Android), it falls back to
+// creating path exclusively with O_CREATE|O_EXCL.
 func CreateFile(path string, data []byte, perm fs.FileMode) error {
-	return writeFile(path, data, perm, os.CreateTemp, os.Link)
+	err := writeFile(path, data, perm, os.CreateTemp, os.Link)
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return createExclusive(path, data, perm)
+}
+
+func createExclusive(path string, data []byte, perm fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	if err := file.Chmod(perm); err != nil {
+		file.Close()
+		os.Remove(path)
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		os.Remove(path)
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		os.Remove(path)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 // WriteIfChanged writes a generated file only when its content changed, so
