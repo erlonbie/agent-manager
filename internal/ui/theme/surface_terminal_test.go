@@ -57,8 +57,11 @@ func TestFillBackdropRedrawsNarrowKeycap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Keep the Unix socket below tmux's path limit, including on macOS.
-	t.Setenv("TMPDIR", "/tmp")
+	// Keep the Unix socket below tmux's path limit, including on macOS,
+	// without pointing Android at its unwritable /tmp.
+	if runtime.GOOS != "android" {
+		t.Setenv("TMPDIR", "/tmp")
+	}
 	socket := filepath.Join(t.TempDir(), "tmux.sock")
 	var env []string
 	for _, value := range os.Environ() {

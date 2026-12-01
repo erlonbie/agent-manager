@@ -3,6 +3,7 @@ package tmux
 import (
 	"github.com/YoanWai/agent-manager/internal/testenv"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,8 +20,7 @@ func TestCreateDeliversLongCommand(t *testing.T) {
 	testenv.SkipPOSIXShell(t)
 	driver := requireTmux(t)
 	id := "long" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
-	marker := "/tmp/am-long-" + id
-	t.Cleanup(func() { os.Remove(marker) })
+	marker := filepath.Join(t.TempDir(), "am-long-"+id)
 
 	payload := strings.Repeat("x", 1500)
 	command := "printf '%s' '" + payload + "' > " + marker
@@ -181,7 +181,11 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	fixture := t.TempDir()
 	marker := fixture + "/env"
 	shell := fixture + "/shell"
-	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec /bin/sh -i\n"), 0o700); err != nil {
+	shBin, err := exec.LookPath("sh")
+	if err != nil {
+		shBin = "/bin/sh"
+	}
+	if err := os.WriteFile(shell, []byte("#!"+shBin+"\nPS1='am-shell-ready> ' exec "+ShellQuote(shBin)+" -i\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SHELL", shell)

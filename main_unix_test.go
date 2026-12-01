@@ -26,6 +26,9 @@ func TestMainHeadlessNoArgsPrintsUsage(t *testing.T) {
 	}
 	root, err := os.MkdirTemp("/tmp", "ammain")
 	if err != nil {
+		root, err = os.MkdirTemp("", "ammain")
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

@@ -513,6 +513,9 @@ func isolateTmux(t *testing.T) {
 	// TMUX_TMPDIR/tmux-<uid>/<socket> passes 104 characters.
 	tmpdir, err := os.MkdirTemp("/tmp", "amcaller")
 	if err != nil {
+		tmpdir, err = os.MkdirTemp("", "amcaller")
+	}
+	if err != nil {
 		t.Fatalf("socket dir: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(tmpdir) })
