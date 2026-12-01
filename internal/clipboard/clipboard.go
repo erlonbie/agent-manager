@@ -254,11 +254,15 @@ func saveAndroidImage() (string, error) {
 		return "", errors.New("clipboard image paste on Android requires a display server with wl-clipboard or xclip")
 	}
 	var triedTool bool
+	var lastErr error
 	if _, err := lookPath("wl-paste"); err == nil {
 		triedTool = true
 		path, err := writePasteFromCmd("png", "wl-paste", "--type", "image/png")
 		if err == nil {
 			return path, nil
+		}
+		if !errors.Is(err, ErrNoImage) {
+			lastErr = err
 		}
 	}
 	if _, err := lookPath("xclip"); err == nil {
@@ -267,6 +271,12 @@ func saveAndroidImage() (string, error) {
 		if err == nil {
 			return path, nil
 		}
+		if !errors.Is(err, ErrNoImage) {
+			lastErr = err
+		}
+	}
+	if lastErr != nil {
+		return "", lastErr
 	}
 	if !triedTool {
 		return "", errors.New("install wl-clipboard or xclip to paste images")

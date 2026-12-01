@@ -2,6 +2,7 @@ package clipboard
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -38,5 +39,32 @@ func TestSaveImageOnAndroidRequiresDisplay(t *testing.T) {
 	getenv = func(string) string { return "" }
 	if _, err := SaveImage(); err == nil || !strings.Contains(err.Error(), "display server") {
 		t.Fatalf("SaveImage() err = %v, want display server hint", err)
+	}
+}
+
+func TestSaveImageOnAndroidPreservesOperationalErrors(t *testing.T) {
+	defer restore()()
+	goos = "android"
+	getenv = func(key string) string {
+		if key == "DISPLAY" {
+			return ":0"
+		}
+		return ""
+	}
+	lookPath = func(name string) (string, error) {
+		if name == "xclip" {
+			return "/usr/bin/xclip", nil
+		}
+		return "", errors.New("not found")
+	}
+	// Point TMPDIR at a regular file so pastesDir creation fails operationally.
+	blocker := t.TempDir() + "/not-a-dir"
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", blocker)
+	_, err := SaveImage()
+	if err == nil || errors.Is(err, ErrNoImage) {
+		t.Fatalf("SaveImage() err = %v, want operational error rather than ErrNoImage", err)
 	}
 }

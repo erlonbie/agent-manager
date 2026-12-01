@@ -148,11 +148,7 @@ func revealCommand(goos, file string) (*exec.Cmd, error) {
 	case "windows":
 		return exec.Command("explorer", "/select,", file), nil
 	case "android":
-		folder := path.Dir(file)
-		if info, err := os.Stat(folder); err != nil || !info.IsDir() {
-			return nil, errors.New("the file link does not sit in a folder on this machine")
-		}
-		return exec.Command("termux-open", folder), nil
+		return nil, errors.New("revealing a file in a file manager is not supported on Android")
 	default:
 		folder := path.Dir(file)
 		if info, err := os.Stat(folder); err != nil || !info.IsDir() {

@@ -23,7 +23,7 @@ func TestCreateDeliversLongCommand(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "am-long-"+id)
 
 	payload := strings.Repeat("x", 1500)
-	command := "printf '%s' '" + payload + "' > " + marker
+	command := "printf '%s' '" + payload + "' > " + ShellQuote(marker)
 	if len(command) < 1024 {
 		t.Fatalf("test command must exceed the old 1024-byte send-keys limit, got %d", len(command))
 	}
@@ -185,7 +185,7 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	if err != nil {
 		shBin = "/bin/sh"
 	}
-	if err := os.WriteFile(shell, []byte("#!"+shBin+"\nPS1='am-shell-ready> ' exec "+ShellQuote(shBin)+" -i\n"), 0o700); err != nil {
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec "+ShellQuote(shBin)+" -i\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SHELL", shell)

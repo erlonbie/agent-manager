@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -519,6 +520,9 @@ func isolateTmux(t *testing.T) {
 		t.Fatalf("socket dir: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(tmpdir) })
+	if sock := filepath.Join(tmpdir, fmt.Sprintf("tmux-%d", os.Getuid()), "default"); len(sock) >= 104 {
+		t.Fatalf("socket path %q is %d bytes (must be under 104)", sock, len(sock))
+	}
 	t.Setenv("TMUX_TMPDIR", tmpdir)
 }
 

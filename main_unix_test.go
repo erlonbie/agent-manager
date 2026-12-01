@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,12 +43,17 @@ func TestMainHeadlessNoArgsPrintsUsage(t *testing.T) {
 		}
 	}
 
+	tmuxDir := filepath.Join(root, "tmux")
+	if sock := filepath.Join(tmuxDir, fmt.Sprintf("tmux-%d", os.Getuid()), "default"); len(sock) >= 104 {
+		t.Fatalf("socket path %q is %d bytes (must be under 104)", sock, len(sock))
+	}
+
 	cmd := mainTestCommand(t)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = replaceEnv(cmd.Env,
 		"HOME", filepath.Join(root, "home"),
 		"XDG_CONFIG_HOME", filepath.Join(root, "config"),
-		"TMUX_TMPDIR", filepath.Join(root, "tmux"),
+		"TMUX_TMPDIR", tmuxDir,
 	)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -191,10 +191,9 @@ func dpkgOwnsPath(path string) bool {
 
 func androidManager(path string) Manager {
 	if dpkgOwns(path) {
-		if _, err := lookPath("pkg"); err == nil {
-			return Manager{Name: "pkg", Command: []string{"pkg", "upgrade", "-y", "agent-manager"}}
-		}
-		return Manager{Name: "dpkg", Advice: "installed via Termux packages; upgrade with: pkg upgrade agent-manager"}
+		// Termux maps `pkg upgrade` to `apt full-upgrade`, which can update or
+		// remove unrelated packages; leave it interactive instead of running -y.
+		return Manager{Name: "pkg", Advice: "installed via Termux packages; upgrade interactively with: pkg upgrade"}
 	}
 	return Manager{Name: "Go", Advice: "prebuilt Android releases are not published; upgrade with: go install github.com/YoanWai/agent-manager@latest"}
 }

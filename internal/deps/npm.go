@@ -99,7 +99,7 @@ publish_file() {
 }
 install_node() {
   if [ -n "${TERMUX_VERSION:-}" ] && command -v pkg >/dev/null 2>&1; then
-    pkg install -y nodejs
+    pkg install -y npm
     return
   fi
   case $(uname -s) in

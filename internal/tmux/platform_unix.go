@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -227,6 +228,9 @@ func (d *Driver) SocketPath() string {
 func defaultSocketDir() string {
 	if dir := termux.TmuxSocketDir(); dir != "" {
 		return dir
+	}
+	if runtime.GOOS == "android" {
+		return os.TempDir()
 	}
 	return "/tmp"
 }

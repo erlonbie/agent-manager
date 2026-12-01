@@ -170,6 +170,7 @@ func TestOpenerCommandRevealsFiles(t *testing.T) {
 		{goos: "darwin", target: "file://attacker/share/x"},
 		{goos: "linux", target: "file:////attacker/x"},
 		{goos: "linux", target: "file:///no/such/folder/x"},
+		{goos: "android", target: "file:///data/data/com.termux/files/home/notes.md"},
 	}
 	// xdg-open gets a folder only once it is one here, which a Windows host,
 	// naming its folders with a drive letter, cannot stand in for.

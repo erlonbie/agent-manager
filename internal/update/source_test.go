@@ -224,12 +224,12 @@ func TestDetectManagerFollowsSymlink(t *testing.T) {
 }
 
 func TestDetectAndroidManager(t *testing.T) {
-	t.Run("dpkg owned uses pkg upgrade", func(t *testing.T) {
+	t.Run("dpkg owned advises interactive pkg upgrade", func(t *testing.T) {
 		stubSourceSeams(t, map[string]string{"pkg": "/data/data/com.termux/files/usr/bin/pkg"}, false)
 		goos = "android"
 		dpkgOwns = func(string) bool { return true }
 		m := DetectManager("/data/data/com.termux/files/usr/bin/agent-manager")
-		if m.Name != "pkg" || m.String() != "pkg upgrade -y agent-manager" {
+		if m.Name != "pkg" || m.Delegated() || !strings.Contains(m.Advice, "pkg upgrade") {
 			t.Fatalf("DetectManager = %+v", m)
 		}
 	})

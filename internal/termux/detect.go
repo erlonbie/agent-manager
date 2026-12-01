@@ -5,21 +5,16 @@ package termux
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
 var (
-	goos   = runtime.GOOS
 	getenv = os.Getenv
 	stat   = os.Stat
 )
 
 // Detect reports whether this process is running in a Termux environment.
 func Detect() bool {
-	if goos == "android" {
-		return true
-	}
 	if getenv("TERMUX_VERSION") != "" {
 		return true
 	}
@@ -31,6 +26,23 @@ func Detect() bool {
 // Prefix returns the Termux usr prefix when set.
 func Prefix() string {
 	return getenv("PREFIX")
+}
+
+// CacheDir returns the short Termux app cache directory (e.g.
+// /data/data/com.termux/cache) when present, or empty outside Termux.
+func CacheDir() string {
+	if !Detect() {
+		return ""
+	}
+	prefix := Prefix()
+	if prefix == "" {
+		return ""
+	}
+	cache := filepath.Join(filepath.Dir(filepath.Dir(prefix)), "cache")
+	if info, err := stat(cache); err == nil && info.IsDir() {
+		return cache
+	}
+	return ""
 }
 
 // TmuxSocketDir returns the default socket base directory Termux's tmux

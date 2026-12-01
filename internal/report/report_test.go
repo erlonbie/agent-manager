@@ -484,6 +484,16 @@ func TestTheOperatingSystemIsSpelledLikeTheFormDropdown(t *testing.T) {
 	if got := operatingSystem(); got != "Android (Termux)" {
 		t.Errorf("android on termux = %q, want Android (Termux)", got)
 	}
+	form, err := os.ReadFile(filepath.Join("..", "..", ".github", "ISSUE_TEMPLATE", "bug_report.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := strings.ReplaceAll(string(form), "\r\n", "\n")
+	for _, label := range []string{"macOS", "Linux", "Windows (WSL2)", "Windows", "Android (Termux)", "Android"} {
+		if !strings.Contains(options, "- "+label+"\n") {
+			t.Errorf("the bug form's OS dropdown has no %q option", label)
+		}
+	}
 }
 
 func TestToolLabelsMatchTheFormDropdown(t *testing.T) {

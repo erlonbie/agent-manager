@@ -194,6 +194,16 @@ func TestControlDirIsShortPrivateAndPerProfile(t *testing.T) {
 	if socket := len(dir) + 1 + 40; socket > 100 {
 		t.Fatalf("control socket path would be %d bytes", socket)
 	}
+	// On Unix, OpenSSH's muxserver_listen also appends "." + 16 chars.
+	if runtime.GOOS != "windows" {
+		if worst := len(dir) + 1 + 40 + 17; worst > 103 {
+			t.Fatalf("control socket path with OpenSSH temp suffix would be %d bytes", worst)
+		}
+		overlong := filepath.Join(t.TempDir(), strings.Repeat("a", 60))
+		if err := prepareSharing(overlong); err == nil {
+			t.Fatalf("prepareSharing accepted overlong control dir %q", overlong)
+		}
+	}
 	scratch := filepath.Join(t.TempDir(), "am-ssh-test")
 	if err := os.Mkdir(scratch, 0o755); err != nil {
 		t.Fatal(err)

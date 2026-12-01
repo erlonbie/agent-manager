@@ -31,6 +31,16 @@ func TestParseTermuxBattery(t *testing.T) {
 	if _, err := parseTermuxBattery([]byte(`{"present":false,"percentage":0,"status":"UNKNOWN"}`)); err == nil {
 		t.Fatal("expected error when battery is absent")
 	}
+	if _, err := parseTermuxBattery([]byte(`{"present":true,"status":"DISCHARGING"}`)); err == nil {
+		t.Fatal("expected error when percentage is missing")
+	}
+	if _, err := parseTermuxBattery([]byte(`{"present":true,"percentage":null,"status":"DISCHARGING"}`)); err == nil {
+		t.Fatal("expected error when percentage is null")
+	}
+	gotZero, err := parseTermuxBattery([]byte(`{"present":true,"percentage":0,"status":"DISCHARGING"}`))
+	if err != nil || len(gotZero) != 1 || gotZero[0].Current != 0 {
+		t.Fatalf("explicit 0%% = %+v, err = %v", gotZero, err)
+	}
 	if _, err := parseTermuxBattery([]byte(`{"percentage":150,"status":"FULL"}`)); err == nil {
 		t.Fatal("expected error when percentage is out of range")
 	}

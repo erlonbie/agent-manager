@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/YoanWai/agent-manager/internal/termux"
 )
 
 // Runner runs one ssh argv and returns what it printed. A failure that
@@ -69,13 +71,16 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 }
 
 // ControlDir is where a profile's SSH control sockets live. It is short
-// because OpenSSH caps a control socket path near 104 bytes, and %C alone
-// expands to 40; macOS's os.TempDir is far too long.
+// because OpenSSH caps a control socket path near 104 bytes: %C expands to 40
+// and muxserver_listen appends a 17-byte temporary suffix.
 func ControlDir(profileDir string) string {
 	sum := sha256.Sum256([]byte(profileDir))
 	root := os.TempDir()
-	if writableDir("/tmp") {
+	switch {
+	case writableDir("/tmp"):
 		root = "/tmp"
+	case termux.CacheDir() != "" && writableDir(termux.CacheDir()):
+		root = termux.CacheDir()
 	}
 	return filepath.Join(root, "am-ssh-"+hex.EncodeToString(sum[:])[:8])
 }
