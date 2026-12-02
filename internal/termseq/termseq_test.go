@@ -56,7 +56,7 @@ func TestEnablePassthroughOnlyRunsUnderTmux(t *testing.T) {
 	t.Setenv("TERMSEQ_TMUX_ARGS", argsFile)
 	shBin, err := exec.LookPath("sh")
 	if err != nil {
-		shBin = "/bin/sh"
+		t.Fatalf("resolve sh: %v", err)
 	}
 	t.Setenv("PATH", binDir)
 	// The failing fake records any invocation, making both sides of the guard observable.

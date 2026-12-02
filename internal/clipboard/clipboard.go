@@ -53,6 +53,7 @@ var (
 	wslProbe    = wsl.Detect
 	termuxProbe = termux.Detect
 	getenv      = os.Getenv
+	linkFile    = os.Link
 	// emitSeq writes a control sequence to the terminal drawing the app.
 	emitSeq = termseq.Emit
 	remote  = termseq.Remote
@@ -293,6 +294,11 @@ func writePasteFromCmd(ext string, name string, args ...string) (string, error) 
 	}
 	if err := runCmdToFile(path, name, args...); err != nil {
 		_ = os.Remove(path)
+		var pathErr *fs.PathError
+		var execErr *exec.Error
+		if errors.As(err, &pathErr) || errors.As(err, &execErr) {
+			return "", err
+		}
 		return "", ErrNoImage
 	}
 	if !fileNonEmpty(path) {
@@ -415,7 +421,7 @@ func LinkPaste(path string) (string, error) {
 	dir, ext := filepath.Dir(path), filepath.Ext(path)
 	for {
 		name := filepath.Join(dir, fmt.Sprintf("paste-k%d-%d%s", os.Getpid(), linkCount.Add(1), ext))
-		err := os.Link(path, name)
+		err := linkFile(path, name)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}

@@ -157,7 +157,7 @@ func TestSavedOpencodeSessionList(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			shBin, err := exec.LookPath("sh")
 			if err != nil {
-				shBin = "/bin/sh"
+				t.Fatalf("resolve sh: %v", err)
 			}
 			bin := t.TempDir()
 			quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }

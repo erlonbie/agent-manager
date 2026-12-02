@@ -183,7 +183,7 @@ func TestCreateExportsSessionEnvIntoTheShell(t *testing.T) {
 	shell := fixture + "/shell"
 	shBin, err := exec.LookPath("sh")
 	if err != nil {
-		shBin = "/bin/sh"
+		t.Fatalf("resolve sh: %v", err)
 	}
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\nPS1='am-shell-ready> ' exec "+ShellQuote(shBin)+" -i\n"), 0o700); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@
 package sysstat
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -73,5 +74,36 @@ func TestCachedAndroidBatteryCachesProbe(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("probe called %d times within cache window, want 1", calls)
+	}
+}
+
+func TestCachedAndroidBatteryCachesProbeError(t *testing.T) {
+	origProbe := androidBatteryProbe
+	t.Cleanup(func() {
+		androidBatteryProbe = origProbe
+		androidBatteryCache.mu.Lock()
+		androidBatteryCache.at = time.Time{}
+		androidBatteryCache.last = nil
+		androidBatteryCache.err = nil
+		androidBatteryCache.mu.Unlock()
+	})
+	androidBatteryCache.mu.Lock()
+	androidBatteryCache.at = time.Time{}
+	androidBatteryCache.mu.Unlock()
+
+	wantErr := errors.New("termux-api unavailable")
+	calls := 0
+	androidBatteryProbe = func() ([]*battery.Battery, error) {
+		calls++
+		return nil, wantErr
+	}
+	if _, err := cachedAndroidBattery(); !errors.Is(err, wantErr) {
+		t.Fatalf("first error = %v, want %v", err, wantErr)
+	}
+	if _, err := cachedAndroidBattery(); !errors.Is(err, wantErr) {
+		t.Fatalf("second error = %v, want %v", err, wantErr)
+	}
+	if calls != 1 {
+		t.Fatalf("failing probe called %d times within cache window, want 1", calls)
 	}
 }

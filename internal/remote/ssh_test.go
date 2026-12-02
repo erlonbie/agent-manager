@@ -227,6 +227,36 @@ func TestControlDirIsShortPrivateAndPerProfile(t *testing.T) {
 	}
 }
 
+func TestWritableDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("writableDir is Unix-only")
+	}
+	dir := t.TempDir()
+	if !writableDir(dir) {
+		t.Fatalf("writableDir(%q) = false, want true", dir)
+	}
+	if writableDir(filepath.Join(dir, "missing")) {
+		t.Fatal("writableDir(missing) = true, want false")
+	}
+	file := filepath.Join(dir, "regular")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if writableDir(file) {
+		t.Fatal("writableDir(regular file) = true, want false")
+	}
+	if os.Geteuid() != 0 {
+		ro := filepath.Join(dir, "readonly")
+		if err := os.Mkdir(ro, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+		if writableDir(ro) {
+			t.Fatal("writableDir(read-only dir) = true, want false")
+		}
+	}
+}
+
 func TestAttachCommand(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/tmux-501/default,1,0")
 	c := newTestClient(t, nil)

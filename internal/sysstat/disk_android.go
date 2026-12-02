@@ -9,7 +9,7 @@ import "os"
 // while user storage lives under /data.
 func sampleDisk(snap *Snapshot, diskPath string) {
 	if diskPath == "" || diskPath == "/" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if home, err := os.UserHomeDir(); err == nil {
 			diskPath = home
 		}
 	}
