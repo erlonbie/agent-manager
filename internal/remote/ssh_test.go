@@ -257,6 +257,27 @@ func TestWritableDir(t *testing.T) {
 	}
 }
 
+func TestControlDirFallsBackWhenTmpIsNotWritable(t *testing.T) {
+	origWritable, origCache := dirWritable, termuxCacheDir
+	t.Cleanup(func() {
+		dirWritable, termuxCacheDir = origWritable, origCache
+	})
+
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	termuxCacheDir = func() string { return cacheDir }
+	dirWritable = func(path string) bool { return path == cacheDir }
+	got := ControlDir("/home/me/.config/agent-manager")
+	if filepath.Dir(got) != cacheDir {
+		t.Fatalf("ControlDir with writable Termux cache = %q, want under %q", got, cacheDir)
+	}
+
+	dirWritable = func(string) bool { return false }
+	got = ControlDir("/home/me/.config/agent-manager")
+	if filepath.Dir(got) != filepath.Clean(os.TempDir()) {
+		t.Fatalf("ControlDir without /tmp or Termux cache = %q, want under %q", got, os.TempDir())
+	}
+}
+
 func TestAttachCommand(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/tmux-501/default,1,0")
 	c := newTestClient(t, nil)

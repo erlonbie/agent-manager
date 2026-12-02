@@ -71,8 +71,11 @@ func runTests(m *testing.M) int {
 	if runtime.GOOS != "windows" {
 		shell, err := exec.LookPath("sh")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "resolve sh: %v\n", err)
-			return 1
+			shell, err = exec.LookPath("/bin/sh")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "resolve sh: %v\n", err)
+				return 1
+			}
 		}
 		os.Setenv("SHELL", shell)
 	}

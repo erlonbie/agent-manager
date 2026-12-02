@@ -184,6 +184,26 @@ func TestSocketPathFromMissingTmpdirFallsBackToTmp(t *testing.T) {
 	}
 }
 
+func TestLaunchScriptShellResolution(t *testing.T) {
+	t.Setenv("SHELL", "")
+	binDir := t.TempDir()
+	fakeSh := filepath.Join(binDir, "sh")
+	if err := os.WriteFile(fakeSh, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	got := launchScript("rm", nil, "", "")
+	if !strings.HasSuffix(got, "exec "+ShellQuote(fakeSh)+"\n") {
+		t.Fatalf("launchScript with sh on PATH = %q, want exec %q", got, fakeSh)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	got = launchScript("rm", nil, "", "")
+	if !strings.HasSuffix(got, "exec '/bin/sh'\n") {
+		t.Fatalf("launchScript without sh on PATH = %q, want fallback to /bin/sh", got)
+	}
+}
+
 // A terminal pane carries no session id in its environment, so the CLI
 // running in one asks which managed session tmux filed that pane under.
 func TestSessionOfPaneResolvesAManagedPane(t *testing.T) {

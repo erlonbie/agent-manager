@@ -70,6 +70,11 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
+var (
+	dirWritable    = writableDir
+	termuxCacheDir = termux.CacheDir
+)
+
 // ControlDir is where a profile's SSH control sockets live. It is short
 // because OpenSSH caps a control socket path near 104 bytes: %C expands to 40
 // and muxserver_listen appends a 17-byte temporary suffix.
@@ -77,10 +82,10 @@ func ControlDir(profileDir string) string {
 	sum := sha256.Sum256([]byte(profileDir))
 	root := os.TempDir()
 	switch {
-	case writableDir("/tmp"):
+	case dirWritable("/tmp"):
 		root = "/tmp"
-	case termux.CacheDir() != "" && writableDir(termux.CacheDir()):
-		root = termux.CacheDir()
+	case termuxCacheDir() != "" && dirWritable(termuxCacheDir()):
+		root = termuxCacheDir()
 	}
 	return filepath.Join(root, "am-ssh-"+hex.EncodeToString(sum[:])[:8])
 }

@@ -179,9 +179,6 @@ func pacmanOwnsPath(path string) bool {
 }
 
 func dpkgOwnsPath(path string) bool {
-	if goos != "android" {
-		return false
-	}
 	dpkg, err := lookPath("dpkg")
 	if err != nil {
 		return false

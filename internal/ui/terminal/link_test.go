@@ -30,6 +30,25 @@ func TestBrowserCommandsHonorBrowserCandidates(t *testing.T) {
 	}
 }
 
+func TestBrowserCommandsOnAndroidIncludesTermuxOpeners(t *testing.T) {
+	target := "https://example.com/docs"
+	commands := BrowserCommands("android", "custom-browser", target)
+	want := [][]string{
+		{"custom-browser", target},
+		{"termux-open-url", target},
+		{"termux-open", target},
+		{"xdg-open", target},
+	}
+	if len(commands) != len(want) {
+		t.Fatalf("commands = %d, want %d", len(commands), len(want))
+	}
+	for i := range commands {
+		if !slices.Equal(commands[i].Args, want[i]) {
+			t.Errorf("command %d = %q, want %q", i, commands[i].Args, want[i])
+		}
+	}
+}
+
 func TestOpenBrowserTriesCandidatesBeforeXDGOpen(t *testing.T) {
 	var attempted []string
 	err := OpenBrowserWith("linux", "missing:remote", "https://example.com", func(cmd *exec.Cmd) error {
