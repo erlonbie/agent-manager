@@ -186,6 +186,18 @@ func promptHeadBinding(string) [][]string {
 	return nil
 }
 
+// attachSizeHook is nil: psmux runs one server per session without control
+// mode or remote SSH attaches, and local attaches already run PrepareAttach.
+func attachSizeHook() [][]string {
+	return nil
+}
+
+const geometryFormat = "#{window_panes} #{window_width} #{window_height} #{pane_width} #{pane_height} 0"
+
+func (d *Driver) hasInteractiveClient(string, int) bool {
+	return false
+}
+
 // listArgs is a command list as psmux reads it: only a lone ";" separates
 // there, and an argument ending in one keeps it, so the \; a value carries
 // for tmux's sake is a plain ";" here.

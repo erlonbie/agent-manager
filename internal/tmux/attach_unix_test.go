@@ -1,0 +1,131 @@
+//go:build !windows
+
+package tmux
+
+import (
+	"fmt"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+func attachOuterClient(t *testing.T, driver *Driver, targetSession string, width, height int) {
+	t.Helper()
+	outer := testSocket + "attach"
+	run := func(args ...string) *exec.Cmd {
+		return exec.Command(Binary, append([]string{"-f", "/dev/null"}, SocketArgs(outer, args...)...)...)
+	}
+	t.Cleanup(func() { run("kill-server").Run() })
+	attach := ShellQuote(driver.bin) + " -L " + testSocket + " attach-session -t " + targetSession
+	if out, err := run("set-option", "-g", "status", "off", ";",
+		"new-session", "-d", "-s", "term", "-x", fmt.Sprint(width), "-y", fmt.Sprint(height), "env -u TMUX "+attach+"; sleep 300").CombinedOutput(); err != nil {
+		t.Fatalf("outer terminal: %v: %s", err, out)
+	}
+	waitFor(t, "an interactive client to attach to "+targetSession, func() bool {
+		out, err := tmuxCmd("list-clients", "-t", targetSession, "-F", "#{client_control_mode}").Output()
+		if err != nil {
+			return false
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.TrimSpace(line) == "0" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func windowDimensions(t *testing.T, target string) (int, int) {
+	t.Helper()
+	out, err := tmuxCmd("display-message", "-p", "-t", target, "#{window_width} #{window_height}").CombinedOutput()
+	if err != nil {
+		t.Fatalf("display-message: %v: %s", err, out)
+	}
+	var width, height int
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "%d %d", &width, &height); err != nil {
+		t.Fatalf("parse window dimensions %q: %v", out, err)
+	}
+	return width, height
+}
+
+// Issue 849: an interactive client attaching to a managed session whose window
+// Resize pinned to manual (including while a control-mode focus watcher is
+// attached) must get automatic sizing at its own terminal size, and a later
+// host Resize must not re-pin the window while that interactive client is still
+// attached.
+func TestInteractiveAttachRestoresWindowSizeWhileControlClientIsAttached(t *testing.T) {
+	driver := requireTmux(t)
+	id := "sshsize" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if err := driver.Create(id, paneDir(), "cat", nil, 100, 30); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { driver.Kill(id) })
+	if err := driver.Resize(id, 80, 24); err != nil {
+		t.Fatalf("Resize: %v", err)
+	}
+	if got := windowSizeOption(t, id); got != "manual" {
+		t.Fatalf("after Resize, window-size = %q, want manual", got)
+	}
+
+	control, err := driver.OpenControl(id)
+	if err != nil {
+		t.Fatalf("OpenControl: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+	if got := windowSizeOption(t, id); got != "manual" {
+		t.Fatalf("control attach flipped window-size to %q, want manual", got)
+	}
+	// Host Resize still pins when only a control client is attached.
+	if err := driver.Resize(id, 90, 26); err != nil {
+		t.Fatalf("Resize with control client: %v", err)
+	}
+	if width, height := windowDimensions(t, windowTarget(id)); width != 90 || height != 26 {
+		t.Fatalf("window after control-only Resize = %dx%d, want 90x26", width, height)
+	}
+
+	// Attach a real interactive client without PrepareAttach, matching an
+	// unmodified remote SSH attach or plain tmux attach.
+	attachOuterClient(t, driver, sessionName(id), 140, 40)
+	waitFor(t, "window-size to switch to latest and fit the client", func() bool {
+		width, height := windowDimensions(t, windowTarget(id))
+		return windowSizeOption(t, id) == "latest" && width == 140 && height == 39
+	})
+
+	// A host Resize while the interactive client is attached must leave it alone.
+	if err := driver.Resize(id, 80, 24); err != nil {
+		t.Fatalf("Resize while interactive client attached: %v", err)
+	}
+	if got := windowSizeOption(t, id); got != "latest" {
+		t.Fatalf("after Resize with interactive client, window-size = %q, want latest", got)
+	}
+	if width, height := windowDimensions(t, windowTarget(id)); width != 140 || height != 39 {
+		t.Fatalf("window after Resize with interactive client = %dx%d, want 140x39", width, height)
+	}
+}
+
+// The client-attached hook must scope itself to managed sessions so another
+// session on the same server keeps whatever manual window-size the user set.
+func TestAttachSizeHookLeavesUnmanagedSessionsAlone(t *testing.T) {
+	driver := requireTmux(t)
+	if err := driver.EnsureBindings(); err != nil {
+		t.Fatalf("EnsureBindings: %v", err)
+	}
+	name := "other" + strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	if out, err := tmuxCmd("new-session", "-d", "-s", name, "-x", "100", "-y", "30", "cat").CombinedOutput(); err != nil {
+		t.Fatalf("new-session: %v: %s", err, out)
+	}
+	t.Cleanup(func() { tmuxCmd("kill-session", "-t", name).Run() })
+	if out, err := tmuxCmd("resize-window", "-t", name, "-x", "80", "-y", "24").CombinedOutput(); err != nil {
+		t.Fatalf("resize-window: %v: %s", err, out)
+	}
+
+	attachOuterClient(t, driver, name, 140, 40)
+	out, err := tmuxCmd("show-window-options", "-v", "-t", name, "window-size").CombinedOutput()
+	if err != nil {
+		t.Fatalf("show-window-options: %v: %s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "manual" {
+		t.Fatalf("unmanaged session window-size = %q, want manual", got)
+	}
+}

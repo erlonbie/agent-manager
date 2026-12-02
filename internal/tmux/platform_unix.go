@@ -84,6 +84,40 @@ func promptHeadBinding(check string) [][]string {
 	}
 }
 
+// attachSizeHook restores automatic window sizing whenever an interactive
+// client attaches to a managed session whose window Resize pinned to manual,
+// including remote SSH attaches and plain tmux attach calls. Control-mode
+// clients (the host's focus watcher) are excluded so focusing leaves the size
+// untouched.
+func attachSizeHook() [][]string {
+	test := "#{&&:" + ownedBindingTest + ",#{!=:#{client_control_mode},1}}"
+	restore := "set-window-option -q window-size latest ; set-window-option -q -t :^ window-size latest"
+	return [][]string{
+		{"set-hook", "-g", "client-attached", "if-shell -F '" + test + "' '" + restore + "'"},
+	}
+}
+
+const geometryFormat = "#{window_panes} #{window_width} #{window_height} #{pane_width} #{pane_height} #{session_attached}"
+
+// hasInteractiveClient reports whether a non-control client is attached to
+// session id. When one is (such as a remote SSH attach), Resize leaves the
+// window to that client instead of re-pinning it to manual.
+func (d *Driver) hasInteractiveClient(id string, attached int) bool {
+	if attached == 0 {
+		return false
+	}
+	out, err := d.run("list-clients", "-t", sessionName(id), "-F", "#{client_control_mode}")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "0" {
+			return true
+		}
+	}
+	return false
+}
+
 // requestAction leaves the request marker and detaches, as the one command
 // string an if-shell branch takes.
 func (d *Driver) requestAction(_ string, name string) []string {
