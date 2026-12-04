@@ -194,8 +194,8 @@ func attachSizeHook() [][]string {
 
 const geometryFormat = "#{window_panes} #{window_width} #{window_height} #{pane_width} #{pane_height} 0"
 
-func (d *Driver) hasInteractiveClient(string, int) bool {
-	return false
+func (d *Driver) hasInteractiveClient(string, int) (bool, error) {
+	return false, nil
 }
 
 // listArgs is a command list as psmux reads it: only a lone ";" separates

@@ -84,16 +84,23 @@ func promptHeadBinding(check string) [][]string {
 	}
 }
 
+// attachSizeHookIndex reserves a stable hook-array slot on tmux 3.0+ so
+// repeated EnsureBindings runs replace only the manager's entries without
+// clearing user-configured hooks or appending duplicates.
+const attachSizeHookIndex = "[99]"
+
 // attachSizeHook restores automatic window sizing whenever an interactive
-// client attaches to a managed session whose window Resize pinned to manual,
-// including remote SSH attaches and plain tmux attach calls. Control-mode
-// clients (the host's focus watcher) are excluded so focusing leaves the size
-// untouched.
+// client attaches to or switches into a managed session whose window Resize
+// pinned to manual, including remote SSH attaches and plain tmux attach calls.
+// Control-mode clients (the host's focus watcher) are excluded so focusing
+// leaves the size untouched.
 func attachSizeHook() [][]string {
 	test := "#{&&:" + ownedBindingTest + ",#{!=:#{client_control_mode},1}}"
 	restore := "set-window-option -q window-size latest ; set-window-option -q -t :^ window-size latest"
+	action := "if-shell -F '" + test + "' '" + restore + "'"
 	return [][]string{
-		{"set-hook", "-g", "client-attached", "if-shell -F '" + test + "' '" + restore + "'"},
+		{"set-hook", "-g", "client-attached" + attachSizeHookIndex, action},
+		{"set-hook", "-g", "client-session-changed" + attachSizeHookIndex, action},
 	}
 }
 
@@ -102,20 +109,20 @@ const geometryFormat = "#{window_panes} #{window_width} #{window_height} #{pane_
 // hasInteractiveClient reports whether a non-control client is attached to
 // session id. When one is (such as a remote SSH attach), Resize leaves the
 // window to that client instead of re-pinning it to manual.
-func (d *Driver) hasInteractiveClient(id string, attached int) bool {
+func (d *Driver) hasInteractiveClient(id string, attached int) (bool, error) {
 	if attached == 0 {
-		return false
+		return false, nil
 	}
 	out, err := d.run("list-clients", "-t", sessionName(id), "-F", "#{client_control_mode}")
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if strings.TrimSpace(line) == "0" {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // requestAction leaves the request marker and detaches, as the one command

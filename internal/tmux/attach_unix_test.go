@@ -4,7 +4,9 @@ package tmux
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -127,5 +129,96 @@ func TestAttachSizeHookLeavesUnmanagedSessionsAlone(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(out)); got != "manual" {
 		t.Fatalf("unmanaged session window-size = %q, want manual", got)
+	}
+}
+
+// EnsureBindings must install its hooks at a stable index so a user's own
+// client-attached hook stays intact across repeated setup calls without adding
+// duplicate entries.
+func TestEnsureBindingsPreservesUserAttachHook(t *testing.T) {
+	driver := requireTmux(t)
+	if out, err := tmuxCmd("set-hook", "-g", "client-attached[0]", "set-option -g @am_user_hook_test 1").CombinedOutput(); err != nil {
+		t.Fatalf("set-hook: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		tmuxCmd("set-hook", "-gu", "client-attached[0]").Run()
+		tmuxCmd("set-option", "-gu", "@am_user_hook_test").Run()
+	})
+	for range 2 {
+		if err := driver.EnsureBindings(); err != nil {
+			t.Fatalf("EnsureBindings: %v", err)
+		}
+	}
+	out, err := tmuxCmd("show-hooks", "-g", "client-attached").CombinedOutput()
+	if err != nil {
+		t.Fatalf("show-hooks: %v: %s", err, out)
+	}
+	hooks := string(out)
+	if !strings.Contains(hooks, "@am_user_hook_test") {
+		t.Fatalf("user client-attached hook was cleared:\n%s", hooks)
+	}
+	if count := strings.Count(hooks, "client-attached[99]"); count != 1 {
+		t.Fatalf("got %d manager client-attached entries, want 1:\n%s", count, hooks)
+	}
+}
+
+// Switching an already-attached interactive client into another managed
+// session fires client-session-changed rather than client-attached; the hook
+// must still restore automatic sizing at the client's terminal dimensions.
+func TestSwitchClientRestoresWindowSize(t *testing.T) {
+	driver := requireTmux(t)
+	suffix := strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
+	first, second := "sw1"+suffix, "sw2"+suffix
+	for _, id := range []string{first, second} {
+		if err := driver.Create(id, paneDir(), "cat", nil, 100, 30); err != nil {
+			t.Fatalf("Create %s: %v", id, err)
+		}
+		t.Cleanup(func() { driver.Kill(id) })
+	}
+	if err := driver.Resize(second, 80, 24); err != nil {
+		t.Fatalf("Resize: %v", err)
+	}
+	if got := windowSizeOption(t, second); got != "manual" {
+		t.Fatalf("after Resize, window-size = %q, want manual", got)
+	}
+
+	attachOuterClient(t, driver, sessionName(first), 140, 40)
+	if out, err := tmuxCmd("switch-client", "-t", sessionName(second)).CombinedOutput(); err != nil {
+		t.Fatalf("switch-client: %v: %s", err, out)
+	}
+	waitFor(t, "switched session window-size to become latest and fit the client", func() bool {
+		width, height := windowDimensions(t, windowTarget(second))
+		return windowSizeOption(t, second) == "latest" && width == 140 && height == 39
+	})
+}
+
+// If querying attached clients fails while session_attached is non-zero,
+// Resize must return the error instead of falling through to resize-window.
+func TestResizePropagatesClientQueryFailure(t *testing.T) {
+	dir := t.TempDir()
+	callLog := filepath.Join(dir, "calls")
+	stub := filepath.Join(dir, "tmux")
+	script := "#!/bin/sh\n" +
+		"echo \"$*\" >> " + ShellQuote(callLog) + "\n" +
+		"case \"$*\" in\n" +
+		"*display-message*) echo '1 100 30 100 30 1'; exit 0;;\n" +
+		"*list-clients*) echo 'client query failed' >&2; exit 1;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+
+	err := driver.Resize("x1", 80, 24)
+	if err == nil || !strings.Contains(err.Error(), "client query failed") {
+		t.Fatalf("Resize error = %v, want client query failure", err)
+	}
+	logged, err := os.ReadFile(callLog)
+	if err != nil {
+		t.Fatalf("read call log: %v", err)
+	}
+	if strings.Contains(string(logged), "resize-window") {
+		t.Fatalf("Resize mutated window after client query failed:\n%s", logged)
 	}
 }

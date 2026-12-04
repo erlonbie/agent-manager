@@ -25,8 +25,9 @@ func (d *Driver) Resize(id string, width, height int) error {
 	if err != nil {
 		return err
 	}
-	if d.hasInteractiveClient(id, attached) {
-		return nil
+	interactive, err := d.hasInteractiveClient(id, attached)
+	if err != nil || interactive {
+		return err
 	}
 	// A window the agent split shares its geometry with the teammate panes,
 	// so pinning it to the box leaves the pane the preview draws at a

@@ -218,7 +218,7 @@ func attachScript(id string) string {
 	attach := quoteWords(append(slices.Clone(tmux), "attach-session", "-t", session))
 	show := quoteWords(append(slices.Clone(tmux), "show-options", "-gqv", "@am_request"))
 	unset := quoteWords(append(slices.Clone(tmux), "set-option", "-gu", "@am_request"))
-	return `{ ` + latest + ` || ` + largest + `; } 2>/dev/null; ` + attach + `; s=$?; r=$(` + show + ` 2>/dev/null); [ -n "$r" ] && ` + unset + ` 2>/dev/null; ` +
+	return latest + ` 2>/dev/null || ` + largest + `; ` + attach + `; s=$?; r=$(` + show + ` 2>/dev/null); [ -n "$r" ] && ` + unset + ` 2>/dev/null; ` +
 		`case "$r" in review) exit ` + strconv.Itoa(exitAttachReview) + `;; editor) exit ` + strconv.Itoa(exitAttachEditor) + `;; esac; exit $s`
 }
 
