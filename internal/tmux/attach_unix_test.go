@@ -3,6 +3,7 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -78,7 +79,15 @@ func TestInteractiveAttachRestoresWindowSizeWhileControlClientIsAttached(t *test
 	if got := windowSizeOption(t, id); got != "manual" {
 		t.Fatalf("control attach flipped window-size to %q, want manual", got)
 	}
-	// Host Resize still pins when only a control client is attached.
+	// Host Resize still pins when only a control client is attached, and Panes
+	// reports Attached as false.
+	panes, err := driver.Panes()
+	if err != nil {
+		t.Fatalf("Panes with control client: %v", err)
+	}
+	if panes[id].Attached {
+		t.Fatal("control-only session reported Attached = true, want false")
+	}
 	if err := driver.Resize(id, 90, 26); err != nil {
 		t.Fatalf("Resize with control client: %v", err)
 	}
@@ -93,10 +102,19 @@ func TestInteractiveAttachRestoresWindowSizeWhileControlClientIsAttached(t *test
 		width, height := windowDimensions(t, windowTarget(id))
 		return windowSizeOption(t, id) == "latest" && width == 140 && height == 39
 	})
+	panes, err = driver.Panes()
+	if err != nil {
+		t.Fatalf("Panes with interactive client: %v", err)
+	}
+	if !panes[id].Attached {
+		t.Fatal("interactive attached session reported Attached = false, want true")
+	}
 
-	// A host Resize while the interactive client is attached must leave it alone.
-	if err := driver.Resize(id, 80, 24); err != nil {
-		t.Fatalf("Resize while interactive client attached: %v", err)
+	// A host Resize while the interactive client is attached must leave it
+	// alone and report ErrClientAttached so callers do not cache the skipped
+	// box as applied.
+	if err := driver.Resize(id, 80, 24); !errors.Is(err, ErrClientAttached) {
+		t.Fatalf("Resize while interactive client attached = %v, want ErrClientAttached", err)
 	}
 	if got := windowSizeOption(t, id); got != "latest" {
 		t.Fatalf("after Resize with interactive client, window-size = %q, want latest", got)
@@ -164,7 +182,8 @@ func TestEnsureBindingsPreservesUserAttachHook(t *testing.T) {
 
 // Switching an already-attached interactive client into another managed
 // session fires client-session-changed rather than client-attached; the hook
-// must still restore automatic sizing at the client's terminal dimensions.
+// must still restore automatic sizing at the client's terminal dimensions even
+// when a newer control-mode client is already attached to the target session.
 func TestSwitchClientRestoresWindowSize(t *testing.T) {
 	driver := requireTmux(t)
 	suffix := strings.ReplaceAll(time.Now().Format("150405.000000"), ".", "")
@@ -183,13 +202,64 @@ func TestSwitchClientRestoresWindowSize(t *testing.T) {
 	}
 
 	attachOuterClient(t, driver, sessionName(first), 140, 40)
-	if out, err := tmuxCmd("switch-client", "-t", sessionName(second)).CombinedOutput(); err != nil {
+	clientOut, err := tmuxCmd("list-clients", "-t", sessionName(first), "-F", "#{client_name}").CombinedOutput()
+	if err != nil {
+		t.Fatalf("list-clients: %v: %s", err, clientOut)
+	}
+	clientName := strings.TrimSpace(string(clientOut))
+	if clientName == "" {
+		t.Fatal("interactive client name was empty")
+	}
+
+	// Open the control client after the interactive client so it is the more
+	// recently active client on the server.
+	control, err := driver.OpenControl(second)
+	if err != nil {
+		t.Fatalf("OpenControl: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+
+	if out, err := tmuxCmd("switch-client", "-c", clientName, "-t", sessionName(second)).CombinedOutput(); err != nil {
 		t.Fatalf("switch-client: %v: %s", err, out)
 	}
 	waitFor(t, "switched session window-size to become latest and fit the client", func() bool {
 		width, height := windowDimensions(t, windowTarget(second))
 		return windowSizeOption(t, second) == "latest" && width == 140 && height == 39
 	})
+}
+
+// If an interactive client attaches between Resize's pre-check and
+// resize-window, resizeWindow observes the non-zero attached count right after
+// resize-window, restores automatic sizing, and reports ErrClientAttached.
+func TestResizeRestoresAutoSizeWhenInteractiveClientAttachesMidResize(t *testing.T) {
+	dir := t.TempDir()
+	callLog := filepath.Join(dir, "calls")
+	stub := filepath.Join(dir, "tmux")
+	script := "#!/bin/sh\n" +
+		"echo \"$*\" >> " + ShellQuote(callLog) + "\n" +
+		"case \"$*\" in\n" +
+		"*resize-window*) echo '1'; exit 0;;\n" +
+		"*display-message*) echo '1 100 30 100 30 0'; exit 0;;\n" +
+		"*list-clients*) echo '0'; exit 0;;\n" +
+		"*set-window-option*) exit 0;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+
+	err := driver.Resize("x1", 80, 24)
+	if !errors.Is(err, ErrClientAttached) {
+		t.Fatalf("Resize error = %v, want ErrClientAttached", err)
+	}
+	logged, err := os.ReadFile(callLog)
+	if err != nil {
+		t.Fatalf("read call log: %v", err)
+	}
+	if !strings.Contains(string(logged), "set-window-option -t am_x1 window-size latest") {
+		t.Fatalf("Resize did not restore automatic sizing after mid-resize attach:\n%s", logged)
+	}
 }
 
 // If querying attached clients fails while session_attached is non-zero,

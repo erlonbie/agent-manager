@@ -5,6 +5,7 @@ package tmux
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -89,15 +90,25 @@ func promptHeadBinding(check string) [][]string {
 // clearing user-configured hooks or appending duplicates.
 const attachSizeHookIndex = "[99]"
 
+// tmuxDoubleQuote wraps s in double quotes for tmux's command parser.
+func tmuxDoubleQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
 // attachSizeHook restores automatic window sizing whenever an interactive
 // client attaches to or switches into a managed session whose window Resize
 // pinned to manual, including remote SSH attaches and plain tmux attach calls.
-// Control-mode clients (the host's focus watcher) are excluded so focusing
-// leaves the size untouched.
-func attachSizeHook() [][]string {
-	test := "#{&&:" + ownedBindingTest + ",#{!=:#{client_control_mode},1}}"
-	restore := "set-window-option -q window-size latest ; set-window-option -q -t :^ window-size latest"
-	action := "if-shell -F '" + test + "' '" + restore + "'"
+// The check queries clients on #{session_name} rather than reading the
+// current-client #{client_control_mode} directly, because tmux 3.1 notification
+// hooks can resolve current-client against a different, more recently active
+// control client.
+func (d *Driver) attachSizeHook() [][]string {
+	bin := ShellQuote(strings.ReplaceAll(d.bin, "#", "##"))
+	script := "if " + bin + " -S #{q:socket_path} list-clients -t #{q:session_name} -F '##{client_control_mode}' 2>/dev/null | grep -qx 0; then " +
+		bin + " -S #{q:socket_path} set-window-option -q -t #{q:session_name} window-size latest; " +
+		bin + " -S #{q:socket_path} set-window-option -q -t #{q:session_name}:^ window-size latest; fi"
+	runCmd := "run-shell -b " + tmuxDoubleQuote(script)
+	action := "if-shell -F " + tmuxDoubleQuote(ownedBindingTest) + " " + tmuxDoubleQuote(runCmd)
 	return [][]string{
 		{"set-hook", "-g", "client-attached" + attachSizeHookIndex, action},
 		{"set-hook", "-g", "client-session-changed" + attachSizeHookIndex, action},
@@ -123,6 +134,61 @@ func (d *Driver) hasInteractiveClient(id string, attached int) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// resizeWindow pins the window (and agent pane when split) and reads
+// #{session_attached} in the same command list. If an interactive client
+// attached between Resize's pre-check and resize-window, it restores automatic
+// sizing and returns ErrClientAttached so the session is not left pinned to
+// manual.
+func (d *Driver) resizeWindow(id string, windowWidth, windowHeight, paneWidth, paneHeight int, split bool) error {
+	commands := [][]string{
+		{"resize-window", "-t", windowTarget(id), "-x", strconv.Itoa(windowWidth), "-y", strconv.Itoa(windowHeight)},
+	}
+	if split {
+		commands = append(commands, []string{"resize-pane", "-t", PaneTarget(id), "-x", strconv.Itoa(paneWidth), "-y", strconv.Itoa(paneHeight)})
+	}
+	commands = append(commands, []string{"display-message", "-p", "-t", PaneTarget(id), "#{session_attached}"})
+	out, err := d.run(commandList(commands...)...)
+	if err != nil {
+		return err
+	}
+	attached, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return fmt.Errorf("tmux attached count %q for session %s: %w", strings.TrimSpace(out), id, err)
+	}
+	interactive, err := d.hasInteractiveClient(id, attached)
+	if err != nil {
+		return err
+	}
+	if interactive {
+		if restoreErr := d.PrepareAttach(id); restoreErr != nil {
+			return errors.Join(ErrClientAttached, restoreErr)
+		}
+		return ErrClientAttached
+	}
+	return nil
+}
+
+// listPanes fetches all panes and attached clients in a single tmux invocation.
+func (d *Driver) listPanes() (panesOut, clientsOut string, err error) {
+	boundary := rand.Text()
+	out, err := d.command(commandList(
+		[]string{"list-panes", "-a", "-F", panesFormat},
+		[]string{"display-message", "-p", boundary},
+		[]string{"list-clients", "-F", "#{session_name} #{client_control_mode}"},
+	)...).CombinedOutput()
+	if err != nil {
+		if noServer(string(out)) || strings.Contains(string(out), "no current target") {
+			return "", "", nil
+		}
+		return "", "", fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	panesOut, clientsOut, ok := strings.Cut(string(out), boundary+"\n")
+	if !ok {
+		return string(out), "", nil
+	}
+	return panesOut, clientsOut, nil
 }
 
 // requestAction leaves the request marker and detaches, as the one command

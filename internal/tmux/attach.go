@@ -1,11 +1,16 @@
 package tmux
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
-	"strconv"
 	"strings"
 )
+
+// ErrClientAttached is returned by Resize when an interactive client is
+// attached to the session, so callers do not record the skipped size as
+// applied in their geometry cache.
+var ErrClientAttached = errors.New("session has an interactive client attached")
 
 func (d *Driver) AttachCommand(id string) *exec.Cmd {
 	return d.command("attach-session", "-t", sessionName(id))
@@ -26,8 +31,11 @@ func (d *Driver) Resize(id string, width, height int) error {
 		return err
 	}
 	interactive, err := d.hasInteractiveClient(id, attached)
-	if err != nil || interactive {
+	if err != nil {
 		return err
+	}
+	if interactive {
+		return ErrClientAttached
 	}
 	// A window the agent split shares its geometry with the teammate panes,
 	// so pinning it to the box leaves the pane the preview draws at a
@@ -45,15 +53,7 @@ func (d *Driver) Resize(id string, width, height int) error {
 	} else {
 		windowWidth, windowHeight = width, height
 	}
-	if _, err := d.run("resize-window", "-t", windowTarget(id),
-		"-x", strconv.Itoa(windowWidth), "-y", strconv.Itoa(windowHeight)); err != nil {
-		return err
-	}
-	if !split {
-		return nil
-	}
-	_, err = d.run("resize-pane", "-t", PaneTarget(id), "-x", strconv.Itoa(width), "-y", strconv.Itoa(height))
-	return err
+	return d.resizeWindow(id, windowWidth, windowHeight, width, height, split)
 }
 
 // geometry reports how many panes share the agent's window, the window's

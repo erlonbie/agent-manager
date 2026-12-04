@@ -375,3 +375,42 @@ func TestMergeFoldsTargetsAndTakesTheNewerBox(t *testing.T) {
 		t.Fatalf("merge mutated the queued request: %+v", previous.Targets)
 	}
 }
+
+func TestQueueAllSkipsAttachedSinglePaneAndRepinsAfterDetach(t *testing.T) {
+	root := &fakeRoot{}
+	p := &Panes{LastSizes: map[string][2]int{"a": {80, 24}}}
+	sessions := []Session{{ID: "a", Tool: "claude"}}
+
+	// Box grows while an interactive client is attached: skip without caching
+	// the unapplied box in LastSizes.
+	p.QueueAll(root, Box{Width: 100, Height: 30}, sessions, map[string]tmux.Pane{
+		"a": {PID: 1, Width: 140, Height: 39, Panes: 1, Attached: true},
+	})
+	if len(root.queued) != 0 {
+		t.Fatalf("queued resize for attached session: %+v", root.queued)
+	}
+	if got := p.LastSizes["a"]; got != [2]int{80, 24} {
+		t.Fatalf("LastSizes[a] = %v while attached, want [80 24]", got)
+	}
+
+	// If a resize was already in flight when the client attached,
+	// ErrClientAttached keeps it out of Result.Resized so Apply does not cache it.
+	res, err := Run(&fakeStore{}, &fakeDriver{fails: map[string]bool{"a": true}}, nil, Resize{
+		Targets: []PaneResize{{ID: "a", Size: [2]int{100, 30}}},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	p.Apply(res)
+	if got := p.LastSizes["a"]; got != [2]int{80, 24} {
+		t.Fatalf("Apply cached skipped resize: LastSizes[a] = %v, want [80 24]", got)
+	}
+
+	// Once the client detaches, the next pass queues the pin for the new box.
+	p.QueueAll(root, Box{Width: 100, Height: 30}, sessions, map[string]tmux.Pane{
+		"a": {PID: 1, Width: 140, Height: 39, Panes: 1, Attached: false},
+	})
+	if len(root.queued) != 1 || len(root.queued[0].Targets) != 1 || root.queued[0].Targets[0].Size != [2]int{100, 30} {
+		t.Fatalf("after detach, queued = %+v, want [100 30]", root.queued)
+	}
+}
