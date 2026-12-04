@@ -186,10 +186,15 @@ func (p *Panes) QueueAll(root Root, box Box, sessions []Session, panes map[strin
 		}
 		// A dead row has no window to size, and a session with an attached
 		// interactive client belongs to that client's terminal. Skipping both
-		// avoids a failed resize every pass (which triggers another poll, #880)
-		// and keeps LastSizes untouched so the next pass after detach re-pins
-		// if the box moved while the client was attached.
-		if pane, live := panes[sess.ID]; !live || pane.Attached {
+		// avoids a failed resize every pass (which triggers another poll, #880),
+		// and marking the attached session fresh owes a pin on the first pass
+		// after detach even when the preview box itself did not change.
+		pane, live := panes[sess.ID]
+		if !live {
+			continue
+		}
+		if pane.Attached {
+			p.MarkFresh(sess.ID)
 			continue
 		}
 		wanted := box.Height

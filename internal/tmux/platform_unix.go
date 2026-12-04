@@ -186,7 +186,7 @@ func (d *Driver) listPanes() (panesOut, clientsOut string, err error) {
 	}
 	panesOut, clientsOut, ok := strings.Cut(string(out), boundary+"\n")
 	if !ok {
-		return string(out), "", nil
+		return "", "", fmt.Errorf("tmux list panes: missing boundary in output: %q", strings.TrimSpace(string(out)))
 	}
 	return panesOut, clientsOut, nil
 }
