@@ -17,6 +17,7 @@ import (
 type PaneResize struct {
 	ID   string
 	Size [2]int
+	Gen  uint64
 }
 
 // Resize is one queued resize: a box to publish for the launch paths that
@@ -61,6 +62,11 @@ type Panes struct {
 	// LastPIDs is each pane's process when its size was measured, so a
 	// revive outside this process reads as a replacement, not as drift.
 	LastPIDs map[string]int
+	// attachRepin records the invalidation generation for sessions taken over
+	// by an interactive client: pre-attach resize results carry an older Gen
+	// and cannot clear it, while LastSizes retains any taller height (#369).
+	attachRepin map[string]uint64
+	nextGen     uint64
 	// Published is the box last written for the launch paths that run
 	// without a manager.
 	Published [2]int
@@ -156,6 +162,12 @@ func (p *Panes) Apply(result Result) {
 		p.LastSizes = map[string][2]int{}
 	}
 	for _, target := range result.Resized {
+		if owed := p.attachRepin[target.ID]; owed != 0 {
+			if target.Gen < owed {
+				continue
+			}
+			delete(p.attachRepin, target.ID)
+		}
 		p.LastSizes[target.ID] = target.Size
 	}
 	if result.Publish != [2]int{} {
@@ -187,30 +199,39 @@ func (p *Panes) QueueAll(root Root, box Box, sessions []Session, panes map[strin
 		// A dead row has no window to size, and a session with an attached
 		// interactive client belongs to that client's terminal. Skipping both
 		// avoids a failed resize every pass (which triggers another poll, #880),
-		// and marking the attached session fresh owes a pin on the first pass
-		// after detach even when the preview box itself did not change.
+		// and bumping attachRepin forces a re-pin after detach without losing
+		// a taller retained height (#369) or letting a pre-attach result clear it.
 		pane, live := panes[sess.ID]
 		if !live {
 			continue
 		}
 		if pane.Attached {
-			p.MarkFresh(sess.ID)
+			if p.attachRepin == nil {
+				p.attachRepin = map[string]uint64{}
+			}
+			p.nextGen++
+			p.attachRepin[sess.ID] = p.nextGen
 			continue
 		}
 		wanted := box.Height
+		repinGen := p.attachRepin[sess.ID]
 		if last, ok := p.LastSizes[sess.ID]; ok {
 			fitsHeight := sess.AltScreen || root.FitsHeight(sess.Tool)
-			keepsHeight := last[1] > box.Height && !fitsHeight
-			if last[0] == box.Width && (last[1] == box.Height || keepsHeight) {
+			retained := last[1]
+			if repinGen != 0 && pane.Height > retained {
+				retained = pane.Height
+			}
+			keepsHeight := retained > box.Height && !fitsHeight
+			if repinGen == 0 && last[0] == box.Width && (last[1] == box.Height || keepsHeight) {
 				continue
 			}
 			// A width re-pin of a taller pane keeps its height: shrinking it
 			// would clear a Codex scrollback (#369); the painted view crops.
 			if keepsHeight {
-				wanted = last[1]
+				wanted = retained
 			}
 		}
-		targets = append(targets, PaneResize{ID: sess.ID, Size: [2]int{box.Width, wanted}})
+		targets = append(targets, PaneResize{ID: sess.ID, Size: [2]int{box.Width, wanted}, Gen: repinGen})
 	}
 	if len(targets) == 0 {
 		return
@@ -230,10 +251,13 @@ func (p *Panes) PinFullFocus(root Root, id string, width, height int) {
 	if p.LastSizes == nil {
 		p.LastSizes = map[string][2]int{}
 	}
-	if last, ok := p.LastSizes[id]; ok && last[0] == width && last[1] >= height {
-		return
+	repinGen := p.attachRepin[id]
+	if repinGen == 0 {
+		if last, ok := p.LastSizes[id]; ok && last[0] == width && last[1] >= height {
+			return
+		}
 	}
-	root.Queue(Resize{Targets: []PaneResize{{ID: id, Size: [2]int{width, height}}}})
+	root.Queue(Resize{Targets: []PaneResize{{ID: id, Size: [2]int{width, height}, Gen: repinGen}}})
 }
 
 // MarkFresh queues one exact size pin for a session whose window this run
@@ -244,6 +268,7 @@ func (p *Panes) MarkFresh(id string) {
 	if p.LastSizes == nil {
 		p.LastSizes = map[string][2]int{}
 	}
+	delete(p.attachRepin, id)
 	p.LastSizes[id] = [2]int{0, 0}
 }
 
@@ -259,6 +284,7 @@ func (p *Panes) Publish(root Root, width, height int) {
 
 // Forget drops a session's cached size, so its next pin is exact.
 func (p *Panes) Forget(id string) {
+	delete(p.attachRepin, id)
 	delete(p.LastSizes, id)
 }
 
@@ -358,11 +384,11 @@ func resizeAll(driver Driver, targets []PaneResize) []PaneResize {
 // so a burst of window sizes queues one pin per pane at the newest size. A
 // newer size for the same pane still queues.
 func Effective(request Resize, queued []Resize) Resize {
-	desired := map[string][2]int{}
+	desired := map[string]PaneResize{}
 	published := [2]int{}
 	for _, queued := range queued {
 		for _, target := range queued.Targets {
-			desired[target.ID] = target.Size
+			desired[target.ID] = target
 		}
 		if queued.Publish != [2]int{} {
 			published = queued.Publish
@@ -370,7 +396,7 @@ func Effective(request Resize, queued []Resize) Resize {
 	}
 	targets := make([]PaneResize, 0, len(request.Targets))
 	for _, target := range request.Targets {
-		if desired[target.ID] != target.Size {
+		if prev, ok := desired[target.ID]; !ok || prev.Size != target.Size || prev.Gen != target.Gen {
 			targets = append(targets, target)
 		}
 	}

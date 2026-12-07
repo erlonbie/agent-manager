@@ -378,50 +378,84 @@ func TestMergeFoldsTargetsAndTakesTheNewerBox(t *testing.T) {
 
 func TestQueueAllSkipsAttachedSinglePaneAndRepinsAfterDetach(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		box  Box
-		want [2]int
+		name     string
+		tool     string
+		fits     bool
+		initial  [2]int
+		box      Box
+		attached tmux.Pane
+		want     [2]int
 	}{
-		{name: "changed box", box: Box{Width: 100, Height: 30}, want: [2]int{100, 30}},
-		{name: "unchanged box", box: Box{Width: 80, Height: 24}, want: [2]int{80, 24}},
+		{
+			name:     "changed box",
+			tool:     "claude",
+			fits:     true,
+			initial:  [2]int{80, 24},
+			box:      Box{Width: 100, Height: 30},
+			attached: tmux.Pane{PID: 1, Width: 140, Height: 39, Panes: 1, Attached: true},
+			want:     [2]int{100, 30},
+		},
+		{
+			name:     "unchanged box fitting tool shrinks to box",
+			tool:     "claude",
+			fits:     true,
+			initial:  [2]int{80, 24},
+			box:      Box{Width: 80, Height: 24},
+			attached: tmux.Pane{PID: 1, Width: 140, Height: 39, Panes: 1, Attached: true},
+			want:     [2]int{80, 24},
+		},
+		{
+			name:     "non-fitting tool preserves taller retained height",
+			tool:     "codex",
+			fits:     false,
+			initial:  [2]int{80, 40},
+			box:      Box{Width: 80, Height: 24},
+			attached: tmux.Pane{PID: 1, Width: 140, Height: 30, Panes: 1, Attached: true},
+			want:     [2]int{80, 40},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := &fakeRoot{}
-			p := &Panes{LastSizes: map[string][2]int{"a": {80, 24}}}
-			sessions := []Session{{ID: "a", Tool: "claude"}}
+			root := &fakeRoot{fits: map[string]bool{tc.tool: tc.fits}}
+			p := &Panes{LastSizes: map[string][2]int{"a": tc.initial}}
+			sessions := []Session{{ID: "a", Tool: tc.tool}}
 
 			// While an interactive client is attached: skip without queueing a
-			// resize, and invalidate the cached pin so detach re-pins even if
-			// the preview box did not change.
-			p.QueueAll(root, tc.box, sessions, map[string]tmux.Pane{
-				"a": {PID: 1, Width: 140, Height: 39, Panes: 1, Attached: true},
-			})
+			// resize, keep LastSizes intact, and record an attach invalidation.
+			p.QueueAll(root, tc.box, sessions, map[string]tmux.Pane{"a": tc.attached})
 			if len(root.queued) != 0 {
 				t.Fatalf("queued resize for attached session: %+v", root.queued)
 			}
-			if got := p.LastSizes["a"]; got != [2]int{0, 0} {
-				t.Fatalf("LastSizes[a] = %v while attached, want [0 0]", got)
+			if got := p.LastSizes["a"]; got != tc.initial {
+				t.Fatalf("LastSizes[a] = %v while attached, want %v", got, tc.initial)
 			}
 
-			// If a resize was already in flight when the client attached,
-			// ErrClientAttached keeps it out of Result.Resized so Apply does not cache it.
-			res, err := Run(&fakeStore{}, &fakeDriver{fails: map[string]bool{"a": true}}, nil, Resize{
-				Targets: []PaneResize{{ID: "a", Size: tc.want}},
-			})
+			// A late resize result queued before attachment (Gen 0) must not
+			// clear the attach invalidation or overwrite LastSizes.
+			p.Apply(Result{Resized: []PaneResize{{ID: "a", Size: [2]int{tc.box.Width, tc.box.Height}, Gen: 0}}})
+			if got := p.LastSizes["a"]; got != tc.initial {
+				t.Fatalf("late pre-attach Apply overwrote LastSizes[a] = %v, want %v", got, tc.initial)
+			}
+
+			// Once the client detaches, the next pass queues the pin carrying
+			// the invalidation generation so its Apply clears the owed pin.
+			detached := tc.attached
+			detached.Attached = false
+			p.QueueAll(root, tc.box, sessions, map[string]tmux.Pane{"a": detached})
+			if len(root.queued) != 1 || len(root.queued[0].Targets) != 1 || root.queued[0].Targets[0].Size != tc.want {
+				t.Fatalf("after detach, queued = %+v, want %v", root.queued, tc.want)
+			}
+			res, err := Run(&fakeStore{}, &fakeDriver{}, nil, root.queued[0])
 			if err != nil {
 				t.Fatalf("Run: %v", err)
 			}
 			p.Apply(res)
-			if got := p.LastSizes["a"]; got != [2]int{0, 0} {
-				t.Fatalf("Apply cached skipped resize: LastSizes[a] = %v, want [0 0]", got)
+			if got := p.LastSizes["a"]; got != tc.want {
+				t.Fatalf("after post-detach Apply, LastSizes[a] = %v, want %v", got, tc.want)
 			}
-
-			// Once the client detaches, the next pass queues the pin.
-			p.QueueAll(root, tc.box, sessions, map[string]tmux.Pane{
-				"a": {PID: 1, Width: 140, Height: 39, Panes: 1, Attached: false},
-			})
-			if len(root.queued) != 1 || len(root.queued[0].Targets) != 1 || root.queued[0].Targets[0].Size != tc.want {
-				t.Fatalf("after detach, queued = %+v, want %v", root.queued, tc.want)
+			// A subsequent pass with no further change queues nothing.
+			p.QueueAll(root, tc.box, sessions, map[string]tmux.Pane{"a": detached})
+			if len(root.queued) != 1 {
+				t.Fatalf("queued duplicate resize after post-detach pin: %+v", root.queued)
 			}
 		})
 	}
