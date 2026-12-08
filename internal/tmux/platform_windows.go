@@ -210,15 +210,15 @@ func (d *Driver) resizeWindow(id string, windowWidth, windowHeight, paneWidth, p
 	return err
 }
 
-func (d *Driver) listPanes() (string, string, error) {
+func (d *Driver) listPanes() (string, string, string, error) {
 	out, err := d.command("list-panes", "-a", "-F", panesFormat).CombinedOutput()
 	if err != nil {
 		if noServer(string(out)) || strings.Contains(string(out), "no current target") {
-			return "", "", nil
+			return "", "", "", nil
 		}
-		return "", "", fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
+		return "", "", "", fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	return string(out), "", nil
+	return string(out), "", "", nil
 }
 
 // listArgs is a command list as psmux reads it: only a lone ";" separates

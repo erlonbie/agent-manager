@@ -88,6 +88,9 @@ func TestInteractiveAttachRestoresWindowSizeWhileControlClientIsAttached(t *test
 	if panes[id].Attached {
 		t.Fatal("control-only session reported Attached = true, want false")
 	}
+	if panes[id].AutoSized {
+		t.Fatal("manual-pinned session reported AutoSized = true, want false")
+	}
 	if err := driver.Resize(id, 90, 26); err != nil {
 		t.Fatalf("Resize with control client: %v", err)
 	}
@@ -108,6 +111,9 @@ func TestInteractiveAttachRestoresWindowSizeWhileControlClientIsAttached(t *test
 	}
 	if !panes[id].Attached {
 		t.Fatal("interactive attached session reported Attached = false, want true")
+	}
+	if !panes[id].AutoSized {
+		t.Fatal("interactive attached session reported AutoSized = false, want true")
 	}
 
 	// A host Resize while the interactive client is attached must leave it
@@ -290,5 +296,44 @@ func TestResizePropagatesClientQueryFailure(t *testing.T) {
 	}
 	if strings.Contains(string(logged), "resize-window") {
 		t.Fatalf("Resize mutated window after client query failed:\n%s", logged)
+	}
+}
+
+func TestPanesPropagatesNonNoServerError(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 'unexpected tmux failure' >&2\nexit 1\n"), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+	if _, err := driver.Panes(); err == nil || !strings.Contains(err.Error(), "unexpected tmux failure") {
+		t.Fatalf("Panes error = %v, want wrapped unexpected failure", err)
+	}
+}
+
+func TestPanesErrorsOnMissingBoundary(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho 'am_a 0 123 80 24 0 1 /dev/pts/1'\nexit 0\n"), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+	if _, err := driver.Panes(); err == nil || !strings.Contains(err.Error(), "expected 2 boundaries") {
+		t.Fatalf("Panes error = %v, want missing boundary error", err)
+	}
+}
+
+func TestResizeErrorsOnMalformedPostResizeAttachedCount(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "tmux")
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in\n" +
+		"*resize-window*) echo 'not-a-number'; exit 0;;\n" +
+		"*display-message*) echo '1 100 30 100 30 0'; exit 0;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	driver := &Driver{bin: stub, socket: testSocket}
+	if err := driver.Resize("x1", 80, 24); err == nil || !strings.Contains(err.Error(), "attached count") {
+		t.Fatalf("Resize error = %v, want malformed attached count error", err)
 	}
 }

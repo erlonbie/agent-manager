@@ -460,3 +460,98 @@ func TestQueueAllSkipsAttachedSinglePaneAndRepinsAfterDetach(t *testing.T) {
 		})
 	}
 }
+
+func TestPinFullFocusRepinPreservesTallerCachedHeight(t *testing.T) {
+	root := &fakeRoot{}
+	p := &Panes{LastSizes: map[string][2]int{"a": {100, 40}}}
+	// Record an attach invalidation via QueueAll while attached.
+	p.QueueAll(root, Box{Width: 40, Height: 20, FullFocusID: "a", FullFocusWidth: 100, FullFocusHeight: 30},
+		[]Session{{ID: "a", Tool: "codex"}},
+		map[string]tmux.Pane{"a": {PID: 1, Width: 140, Height: 35, Panes: 1, Attached: true}})
+	if len(root.queued) != 0 {
+		t.Fatalf("queued while attached: %+v", root.queued)
+	}
+
+	// Re-pinning to a shorter height keeps the cached taller height.
+	p.PinFullFocus(root, "a", 100, 30)
+	if len(root.queued) != 1 || len(root.queued[0].Targets) != 1 ||
+		root.queued[0].Targets[0].Size != [2]int{100, 40} || root.queued[0].Targets[0].Gen == 0 {
+		t.Fatalf("queued = %+v, want [100 40] with non-zero Gen", root.queued)
+	}
+
+	// Re-pinning to a taller height grows to the requested height.
+	root.queued = nil
+	p.PinFullFocus(root, "a", 100, 50)
+	if len(root.queued) != 1 || len(root.queued[0].Targets) != 1 ||
+		root.queued[0].Targets[0].Size != [2]int{100, 50} || root.queued[0].Targets[0].Gen == 0 {
+		t.Fatalf("queued = %+v, want [100 50] with non-zero Gen", root.queued)
+	}
+}
+
+func TestQueueAllRepinsFullFocusSessionAfterDetach(t *testing.T) {
+	root := &fakeRoot{}
+	p := &Panes{LastSizes: map[string][2]int{"a": {120, 35}}}
+	sessions := []Session{{ID: "a", Tool: "codex"}}
+	box := Box{Width: 40, Height: 20, FullFocusID: "a", FullFocusWidth: 120, FullFocusHeight: 35}
+
+	// While an interactive client is attached to the full-focus session,
+	// QueueAll skips resizing and records an attach invalidation.
+	p.QueueAll(root, box, sessions, map[string]tmux.Pane{"a": {PID: 1, Width: 140, Height: 40, Panes: 1, Attached: true}})
+	if len(root.queued) != 0 {
+		t.Fatalf("queued while attached: %+v", root.queued)
+	}
+
+	// Once detached, QueueAll re-pins the session to its full-focus body
+	// rather than the preview box.
+	p.QueueAll(root, box, sessions, map[string]tmux.Pane{"a": {PID: 1, Width: 140, Height: 40, Panes: 1, AutoSized: true}})
+	if len(root.queued) != 1 || len(root.queued[0].Targets) != 1 ||
+		root.queued[0].Targets[0].Size != [2]int{120, 35} || root.queued[0].Targets[0].Gen == 0 {
+		t.Fatalf("after detach, queued = %+v, want full-focus [120 35] with non-zero Gen", root.queued)
+	}
+	res, err := Run(&fakeStore{}, &fakeDriver{}, nil, root.queued[0])
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	p.Apply(res)
+
+	// Once manual sizing is restored, a later pass queues nothing.
+	root.queued = nil
+	p.QueueAll(root, box, sessions, map[string]tmux.Pane{"a": {PID: 1, Width: 120, Height: 35, Panes: 1}})
+	if len(root.queued) != 0 {
+		t.Fatalf("queued duplicate full-focus resize: %+v", root.queued)
+	}
+
+	// An external attach+detach between polls (AutoSized true, Gen 0) also
+	// re-pins the full-focus session.
+	p.QueueAll(root, box, sessions, map[string]tmux.Pane{"a": {PID: 1, Width: 140, Height: 40, Panes: 1, AutoSized: true}})
+	if len(root.queued) != 1 || len(root.queued[0].Targets) != 1 || root.queued[0].Targets[0].Size != [2]int{120, 35} {
+		t.Fatalf("between-poll attach queued = %+v, want full-focus [120 35]", root.queued)
+	}
+}
+
+func TestQueueAllRepinsAutoSizedWindowAfterBetweenPollAttach(t *testing.T) {
+	root := &fakeRoot{fits: map[string]bool{"claude": true}}
+	p := &Panes{LastSizes: map[string][2]int{"auto": {80, 24}, "manual": {80, 24}, "tall": {80, 24}}}
+	sessions := []Session{
+		{ID: "auto", Tool: "claude"},
+		{ID: "manual", Tool: "claude"},
+		{ID: "tall", Tool: "codex"},
+	}
+	panes := map[string]tmux.Pane{
+		"auto":   {PID: 1, Width: 140, Height: 39, Panes: 1, AutoSized: true},
+		"manual": {PID: 2, Width: 100, Height: 30, Panes: 1, AutoSized: false},
+		"tall":   {PID: 3, Width: 140, Height: 36, Panes: 1, AutoSized: true},
+	}
+
+	p.QueueAll(root, Box{Width: 80, Height: 24}, sessions, panes)
+	if len(root.queued) != 1 {
+		t.Fatalf("queued = %+v, want 1 batch", root.queued)
+	}
+	got := map[string][2]int{}
+	for _, target := range root.queued[0].Targets {
+		got[target.ID] = target.Size
+	}
+	if len(got) != 2 || got["auto"] != [2]int{80, 24} || got["tall"] != [2]int{80, 36} {
+		t.Fatalf("targets = %v, want auto=[80 24], tall=[80 36], and manual skipped", got)
+	}
+}

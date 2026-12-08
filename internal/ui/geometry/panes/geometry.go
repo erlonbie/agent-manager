@@ -40,9 +40,11 @@ type Session struct {
 // Box is where sessions are pinned: the preview panel's box and the session
 // open full screen, whose size PinFullFocus owns instead.
 type Box struct {
-	Width       int
-	Height      int
-	FullFocusID string
+	Width           int
+	Height          int
+	FullFocusID     string
+	FullFocusWidth  int
+	FullFocusHeight int
 }
 
 // Result is what a resize landed: the panes tmux accepted and the box the
@@ -193,7 +195,7 @@ func (p *Panes) QueueAll(root Root, box Box, sessions []Session, panes map[strin
 	p.Seed(panes)
 	var targets []PaneResize
 	for _, sess := range sessions {
-		if sess.Archived || sess.ID == box.FullFocusID {
+		if sess.Archived {
 			continue
 		}
 		// A dead row has no window to size, and a session with an attached
@@ -213,16 +215,23 @@ func (p *Panes) QueueAll(root Root, box Box, sessions []Session, panes map[strin
 			p.attachRepin[sess.ID] = p.nextGen
 			continue
 		}
-		wanted := box.Height
 		repinGen := p.attachRepin[sess.ID]
+		if sess.ID == box.FullFocusID {
+			if (repinGen != 0 || pane.AutoSized) && box.FullFocusWidth > 0 && box.FullFocusHeight > 0 {
+				p.pinFullFocus(root, sess.ID, box.FullFocusWidth, box.FullFocusHeight, true)
+			}
+			continue
+		}
+		wanted := box.Height
+		needsRepin := repinGen != 0 || pane.AutoSized
 		if last, ok := p.LastSizes[sess.ID]; ok {
 			fitsHeight := sess.AltScreen || root.FitsHeight(sess.Tool)
 			retained := last[1]
-			if repinGen != 0 && pane.Height > retained {
+			if needsRepin && pane.Height > retained {
 				retained = pane.Height
 			}
 			keepsHeight := retained > box.Height && !fitsHeight
-			if repinGen == 0 && last[0] == box.Width && (last[1] == box.Height || keepsHeight) {
+			if !needsRepin && last[0] == box.Width && (last[1] == box.Height || keepsHeight) {
 				continue
 			}
 			// A width re-pin of a taller pane keeps its height: shrinking it
@@ -245,6 +254,10 @@ func (p *Panes) QueueAll(root Root, box Box, sessions []Session, panes map[strin
 // would cost a Codex agent its scrollback (#369), and the view already crops
 // a taller pane from its bottom.
 func (p *Panes) PinFullFocus(root Root, id string, width, height int) {
+	p.pinFullFocus(root, id, width, height, false)
+}
+
+func (p *Panes) pinFullFocus(root Root, id string, width, height int, force bool) {
 	if width <= 0 || height <= 0 {
 		return
 	}
@@ -252,12 +265,16 @@ func (p *Panes) PinFullFocus(root Root, id string, width, height int) {
 		p.LastSizes = map[string][2]int{}
 	}
 	repinGen := p.attachRepin[id]
-	if repinGen == 0 {
-		if last, ok := p.LastSizes[id]; ok && last[0] == width && last[1] >= height {
+	wanted := height
+	if last, ok := p.LastSizes[id]; ok {
+		if !force && repinGen == 0 && last[0] == width && last[1] >= height {
 			return
 		}
+		if last[1] > wanted {
+			wanted = last[1]
+		}
 	}
-	root.Queue(Resize{Targets: []PaneResize{{ID: id, Size: [2]int{width, height}, Gen: repinGen}}})
+	root.Queue(Resize{Targets: []PaneResize{{ID: id, Size: [2]int{width, wanted}, Gen: repinGen}}})
 }
 
 // MarkFresh queues one exact size pin for a session whose window this run

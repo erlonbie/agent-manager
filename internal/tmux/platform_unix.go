@@ -170,25 +170,28 @@ func (d *Driver) resizeWindow(id string, windowWidth, windowHeight, paneWidth, p
 	return nil
 }
 
-// listPanes fetches all panes and attached clients in a single tmux invocation.
-func (d *Driver) listPanes() (panesOut, clientsOut string, err error) {
+// listPanes fetches all panes, attached clients, and window-size modes in a
+// single tmux invocation.
+func (d *Driver) listPanes() (panesOut, clientsOut, windowsOut string, err error) {
 	boundary := rand.Text()
 	out, err := d.command(commandList(
 		[]string{"list-panes", "-a", "-F", panesFormat},
 		[]string{"display-message", "-p", boundary},
 		[]string{"list-clients", "-F", "#{session_name} #{client_control_mode}"},
+		[]string{"display-message", "-p", boundary},
+		[]string{"list-windows", "-a", "-F", "#{session_name} #{window_start_flag} #{window-size}"},
 	)...).CombinedOutput()
 	if err != nil {
 		if noServer(string(out)) || strings.Contains(string(out), "no current target") {
-			return "", "", nil
+			return "", "", "", nil
 		}
-		return "", "", fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
+		return "", "", "", fmt.Errorf("tmux list-panes: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	panesOut, clientsOut, ok := strings.Cut(string(out), boundary+"\n")
-	if !ok {
-		return "", "", fmt.Errorf("tmux list panes: missing boundary in output: %q", strings.TrimSpace(string(out)))
+	parts := strings.Split(string(out), boundary+"\n")
+	if len(parts) != 3 {
+		return "", "", "", fmt.Errorf("tmux list panes: expected 2 boundaries in output: %q", strings.TrimSpace(string(out)))
 	}
-	return panesOut, clientsOut, nil
+	return parts[0], parts[1], parts[2], nil
 }
 
 // requestAction leaves the request marker and detaches, as the one command
