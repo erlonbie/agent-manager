@@ -3,10 +3,12 @@
 package conversation
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -57,8 +59,8 @@ func TestReadAgentSeesTheEndedMark(t *testing.T) {
 // process cannot be the launched agent, so Alive and Running must report false
 // without failing on an unreadable /proc/<pid>/stat or proc_pidinfo.
 func TestRunningTreatsAnotherUsersRecycledPIDAsNotRunning(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can signal PID 1")
+	if err := syscall.Kill(1, 0); !errors.Is(err, syscall.EPERM) {
+		t.Skipf("PID 1 signal precondition not met (kill(1, 0) = %v, want EPERM)", err)
 	}
 	if Alive(1) {
 		t.Fatal("Alive(1) = true for another user's process, want false")
